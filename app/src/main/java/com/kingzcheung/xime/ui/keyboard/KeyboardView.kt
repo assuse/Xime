@@ -266,6 +266,8 @@ fun KeyboardView(
         ?: KeyboardThemes.getCandidateSelectedTextColor(state.themeId, state.isDarkTheme)
     val candidateSelectedBgColor =
         KeyboardThemes.getCandidateSelectedBgColor(state.themeId, state.isDarkTheme)
+    val candidateBarBgColor =
+        KeyboardThemes.getCandidateBarBackgroundColor(state.themeId, state.isDarkTheme)
     val dividerColor = if (state.isDarkTheme) androidx.compose.ui.graphics.Color(0xFF3C4043) else androidx.compose.ui.graphics.Color(0xFFDADCE0)
 
     val clipboardTab = (page as? KeyboardPage.Overlay)?.let {
@@ -354,7 +356,7 @@ fun KeyboardView(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
                 cs.associationCandidates, cs.pendingEnglishText, cs.isShowingRecentClipboard, cs.hasNextPage,
                 state.isCalculatorMode, handwritingCandidates, handwritingComments, showHandwritingCandidates,
-                railExpanded, cs.preeditCaretPos, state.recentClipboardItems,
+                railExpanded, cs.preeditCaretPos, state.recentClipboardCandidates,
             ) {
                 if (showHandwritingCandidates) {
                     CandidateBarState.AssociationOnly(
@@ -380,7 +382,7 @@ fun KeyboardView(
                         preeditCaretPos = cs.preeditCaretPos,
                         // 剪贴板态：与 cs.candidates 同序同长，非图片位为 null（展开态数据源不同则不带图片）
                         clipboardImages = if (cs.isShowingRecentClipboard && railExpanded.isEmpty()) {
-                            state.recentClipboardItems.map { if (it.isImage) it else null }
+                            state.recentClipboardCandidates.map { it.imageItem }
                         } else {
                             emptyList()
                         },
@@ -514,7 +516,7 @@ fun KeyboardView(
                     }
                 },
                 visuals = CandidateBarVisuals(
-                    backgroundColor = Color.Transparent,
+                    backgroundColor = candidateBarBgColor,
                     textColor = candidateTextColor,
                     dividerColor = dividerColor,
                     accentColor = accentColor,
@@ -1080,6 +1082,14 @@ fun KeyboardView(
                     }
 
                     MainType.HANDWRITING -> {
+                        CompositionLocalProvider(
+                            LocalKeyStyleColors provides KeyStyleColors(
+                                accent = accentColor,
+                                special = specialKeyBgColor,
+                                key = keyBgColor,
+                                keyboard = keyboardBgColor,
+                            )
+                        ) {
                         HandwritingKeyboardLayout(
                             onKeyPress = { key ->
                                 when (key) {
@@ -1193,8 +1203,10 @@ fun KeyboardView(
                             keyTextColor = keyTextColor,
                             specialKeyBackgroundColor = specialKeyBgColor,
                             specialKeyTextColor = specialKeyTextColor,
+                            isDarkTheme = state.isDarkTheme,
                             modifier = Modifier.weight(1f),
                         )
+                        }
                         if (state.keyboardBottomPaddingDp > 0) {
                             Spacer(modifier = Modifier.height(state.keyboardBottomPaddingDp.dp))
                         }
@@ -1533,6 +1545,7 @@ fun KeyboardView(
                         onUpdateToolbarButtons = callbacks.onUpdateToolbarButtons,
                         onDismiss = { viewModel.closeOverlay() },
                         bottomPaddingDp = state.keyboardBottomPaddingDp,
+                        isDarkTheme = state.isDarkTheme,
                         modifier = Modifier.fillMaxWidth().fillMaxHeight()
                     )
                     is OverlayRoute.Edit -> {

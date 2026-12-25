@@ -286,7 +286,7 @@ private fun PanelKeyCell(id: String, env: QwertyRowEnv, modifier: Modifier = Mod
     val binding = KeysConfigHelper.getGestureFor(env.section, id, env.isAsciiMode)
     val tap = binding?.tap
     val commit = tap?.value?.takeIf { it.isNotEmpty() } ?: id
-    // 按键级外观覆盖：数字/运算符等面板值键同样支持 keys.<id> 的圆角与背景
+    // 按键级外观覆盖：数字/运算符等面板值键同样支持 keys.<id> 的圆角、背景与文字颜色
     val style = keyStyleOverride(env.section, id, env.isAsciiMode, env.isDarkTheme)
     val radius = style.cornerRadius ?: LocalKeyCornerRadius.current
     CompositionLocalProvider(LocalKeyCornerRadius provides radius) {
@@ -452,11 +452,13 @@ internal fun PanelTextCell(
  */
 @Composable
 internal fun PanelBackCell(env: QwertyRowEnv, modifier: Modifier = Modifier, id: String = "back") {
-    val label = KeysConfigHelper.getGestureFor(env.section, id, env.isAsciiMode)
-        ?.tap?.label?.takeIf { it.isNotEmpty() }
+    val binding = KeysConfigHelper.getGestureFor(env.section, id, env.isAsciiMode)
+    val label = binding?.tap?.label?.takeIf { it.isNotEmpty() }
+    val customIcon = rememberCustomKeyIconPainter(binding?.icon)
     if (label == null) {
         IconKeyButton(
-            icon = rememberVectorPainter(Icons.AutoMirrored.Filled.ArrowBack),
+            icon = customIcon ?: rememberVectorPainter(Icons.AutoMirrored.Filled.ArrowBack),
+            iconSize = if (customIcon != null) 22.dp else 20.dp,
             onClick = { env.onKeyPress("abc") },
             backgroundColor = env.specialKeyBackgroundColor,
             iconColor = env.specialKeyTextColor,

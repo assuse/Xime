@@ -231,6 +231,9 @@ data class KeyboardColorsConfig(
     val keyBgColorDark: Long = 0x4A4A4A,
     val specialKeyBgColor: Long? = null,
     val specialKeyBgColorDark: Long? = null,
+    /** 候选栏底色；null 表示未配置（默认透明，透出键盘背景）。 */
+    val candidateBarBgColor: Long? = null,
+    val candidateBarBgColorDark: Long? = null,
     val keyTextColor: Long = 0x202124,
     val keyTextColorDark: Long = 0xE8EAED,
     val candidateTextColor: Long = 0x1A73E8,
@@ -266,6 +269,10 @@ internal fun parseKeyBinding(
     var cornerRadius: Int? = null
     var background: KeyColor? = null
     var backgroundDark: KeyColor? = null
+    var textColor: KeyColor? = null
+    var textColorDark: KeyColor? = null
+    var sound: String? = null
+    var icon: String? = null
     for ((kNode, vNode) in map.entries) {
         val name = (kNode as? com.charleskorn.kaml.YamlScalar)?.content ?: continue
         val scalar = (vNode as? com.charleskorn.kaml.YamlScalar)?.content
@@ -282,17 +289,21 @@ internal fun parseKeyBinding(
             "corner_radius" -> cornerRadius = scalar?.toIntOrNull()
             "background" -> background = scalar?.let(::parseKeyColor)
             "background_dark" -> backgroundDark = scalar?.let(::parseKeyColor)
+            "text_color" -> textColor = scalar?.let(::parseKeyColor)
+            "text_color_dark" -> textColorDark = scalar?.let(::parseKeyColor)
+            "sound" -> sound = scalar?.trim()?.takeIf { it.isNotEmpty() }
+            "icon" -> icon = scalar?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
     return KeyBinding(tap, doubleTap, longPress, swipeUp, swipeDown, swipeLeft, swipeRight, width,
-        cornerRadius, background, backgroundDark)
+        cornerRadius, background, backgroundDark, textColor, textColorDark, sound, icon)
 }
 
 /**
- * 解析按键背景：
+ * 解析按键级颜色（背景/文字）：
  * - 0xRRGGBB / 0xAARRGGBB → 固定颜色
  * - accent / primary / special / key / keyboard（可带 theme. 前缀）→ 主题色记号
- * - 其它值视为未配置，保持默认背景
+ * - 其它值视为未配置，保持默认颜色
  */
 private fun parseKeyColor(value: String): KeyColor? {
     val trimmed = value.trim()
@@ -532,6 +543,8 @@ data class ColorSchemeEntry(
     val specialKeyBgColorDark: Long? = null,
     @SerialName("candidate_bar_bg_color")
     val candidateBarBgColor: Long? = null,
+    @SerialName("candidate_bar_bg_color_dark")
+    val candidateBarBgColorDark: Long? = null,
     @SerialName("key_text_color")
     val keyTextColor: Long? = null,
     @SerialName("key_text_color_dark")
@@ -684,6 +697,8 @@ internal data class KeyboardColorsPartial(
     val keyBgColorDark: Long? = null,
     val specialKeyBgColor: Long? = null,
     val specialKeyBgColorDark: Long? = null,
+    val candidateBarBgColor: Long? = null,
+    val candidateBarBgColorDark: Long? = null,
     val keyTextColor: Long? = null,
     val keyTextColorDark: Long? = null,
     val candidateTextColor: Long? = null,
@@ -772,12 +787,52 @@ data class StyleConfig(
     val commentFont: String? = null,
 )
 
+/**
+ * 候选栏自定义图标配置（xime.custom.yaml 顶层 `candidate_bar_icons`）。
+ *
+ * - `logo` / `logo_dark`：左侧 logo 图片，高度固定、宽度按比例且不超过 2.5 倍高；
+ * - `logo_background`：自定义 logo 是否套圆形按钮底（默认不套）；
+ * - `toolbar_icons` / `toolbar_icons_dark`：按工具栏 id 覆盖图标；
+ * - `toolbar_icon_tint`：外部工具栏图标是否用主题色着色（默认按原图显示）。
+ *
+ * 资源路径规则与主题背景图一致，相对于 `rime/`（或 `/themes/...`、`rime/...`）。
+ */
+@Serializable
+data class CandidateBarIconsConfig(
+    @SerialName("logo")
+    val logo: String? = null,
+    @SerialName("logo_dark")
+    val logoDark: String? = null,
+    @SerialName("logo_background")
+    val logoBackground: Boolean? = null,
+    @SerialName("toolbar_icon_tint")
+    val toolbarIconTint: Boolean? = null,
+    @SerialName("toolbar_icons")
+    val toolbarIcons: Map<String, String>? = null,
+    @SerialName("toolbar_icons_dark")
+    val toolbarIconsDark: Map<String, String>? = null,
+) {
+    fun logoFor(isDark: Boolean): String? {
+        if (isDark) return logoDark?.takeIf { it.isNotBlank() } ?: logo?.takeIf { it.isNotBlank() }
+        return logo?.takeIf { it.isNotBlank() }
+    }
+
+    fun toolbarIconFor(id: String, isDark: Boolean): String? {
+        if (isDark) {
+            toolbarIconsDark?.get(id)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return toolbarIcons?.get(id)?.takeIf { it.isNotBlank() }
+    }
+}
+
 @Serializable
 data class XimeConfig(
     @SerialName("xime_index")
     val ximeIndex: XimeIndexConfig? = null,
     @SerialName("color_schemes")
     val colorSchemes: Map<String, ColorSchemeEntry>? = null,
+    @SerialName("candidate_bar_icons")
+    val candidateBarIcons: CandidateBarIconsConfig? = null,
     @SerialName("style")
     val style: StyleConfig? = null,
     @SerialName("metadata")
@@ -923,7 +978,13 @@ object KeysConfigHelper {
 
     /** 按段取键手势：qwerty 走主键盘缓存（含合并键段激活态），面板段走面板缓存。 */
     fun getGestureFor(section: String, key: String, isAsciiMode: Boolean = false): KeyBinding? =
-        if (section == "qwerty") getKeyGesture(key, isAsciiMode) else _panelGestureConfigs[section]?.get(key)
+        when (section) {
+            "qwerty" -> getKeyGesture(key, isAsciiMode)
+            SECTION_TYPE_T9 -> getT9KeyGesture(key)
+            SECTION_TYPE_STROKE -> getStrokeKeyGesture(key)
+            SECTION_TYPE_HANDWRITING -> getHandwritingKeyGesture(key)
+            else -> _panelGestureConfigs[section]?.get(key)
+        }
 
     // 字体配置缓存
     private var keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig()
@@ -1004,10 +1065,32 @@ object KeysConfigHelper {
     // 方案切换时由 [setActiveKeyboardSchema] 换入。
     private var _t9GestureConfigs: Map<String, KeyBinding> = emptyMap()
     private var _strokeGestureConfigs: Map<String, KeyBinding> = emptyMap()
+    private var _handwritingGestureConfigs: Map<String, KeyBinding> = emptyMap()
     private var _t9LayoutsBySection: Map<String, KeyboardT9Config> = emptyMap()
     private var _t9GestureConfigsBySection: Map<String, Map<String, KeyBinding>> = emptyMap()
     private var _strokeLayoutsBySection: Map<String, KeyboardStrokeConfig> = emptyMap()
     private var _strokeGestureConfigsBySection: Map<String, Map<String, KeyBinding>> = emptyMap()
+
+    /** 当前配置里所有按键引用的 sound 值（内置名 / none / 文件路径），供 FeedbackManager 预加载。 */
+    @Volatile
+    private var _soundRefs: Set<String> = emptySet()
+
+    fun getSoundRefs(): Set<String> = _soundRefs
+
+    private fun collectSoundRefs(): Set<String> {
+        val refs = mutableSetOf<String>()
+        fun add(map: Map<String, KeyBinding>) {
+            for (binding in map.values) binding.sound?.let { refs.add(it) }
+        }
+        add(_keyGestureConfigZhBase)
+        add(_keyGestureConfigEn.value)
+        _mergedGestureConfigs.values.forEach { add(it) }
+        _t9GestureConfigsBySection.values.forEach { add(it) }
+        _strokeGestureConfigsBySection.values.forEach { add(it) }
+        _panelGestureConfigs.values.forEach { add(it) }
+        add(_handwritingGestureConfigs)
+        return refs
+    }
     private var _activeT9Section: String? = null
     private var _activeStrokeSection: String? = null
 
@@ -1277,6 +1360,7 @@ object KeysConfigHelper {
             _t9GestureConfigs = t9GestureConfigsBySection[SECTION_TYPE_T9] ?: emptyMap()
             keyboardStrokeConfig = strokeLayoutsBySection[SECTION_TYPE_STROKE] ?: keyboardStrokeConfig
             _strokeGestureConfigs = strokeGestureConfigsBySection[SECTION_TYPE_STROKE] ?: emptyMap()
+            _handwritingGestureConfigs = parseGesturesSection(context, SECTION_TYPE_HANDWRITING)
             _activeT9Section = SECTION_TYPE_T9
             _activeStrokeSection = SECTION_TYPE_STROKE
             // 面板段（数字/常用符号）装载：布局 + 手势，支持 <section>_tablet 设备档变体
@@ -1302,6 +1386,7 @@ object KeysConfigHelper {
             // 重新应用当前方案对应的合并键布局（上面重置了基线缓存）
             _activeMergedSection = null
             setActiveKeyboardSchema(_activeSchemaId)
+            _soundRefs = collectSoundRefs()
             // 校验配置版本兼容性
             val merged = try { loadMergedConfig(context) } catch (_: YamlException) { null }
             val constraint = merged?.metadata?.appVersion?.takeIf { it.isNotBlank() }
@@ -1409,6 +1494,8 @@ object KeysConfigHelper {
             keyBgColorDark = tiered(custom?.keyBgColorDark, builtIn?.keyBgColorDark, 0x4A4A4A),
             specialKeyBgColor = tiered(custom?.specialKeyBgColor, builtIn?.specialKeyBgColor, null),
             specialKeyBgColorDark = tiered(custom?.specialKeyBgColorDark, builtIn?.specialKeyBgColorDark, null),
+            candidateBarBgColor = tiered(custom?.candidateBarBgColor, builtIn?.candidateBarBgColor, null),
+            candidateBarBgColorDark = tiered(custom?.candidateBarBgColorDark, builtIn?.candidateBarBgColorDark, null),
             keyTextColor = tiered(custom?.keyTextColor, builtIn?.keyTextColor, 0x202124),
             keyTextColorDark = tiered(custom?.keyTextColorDark, builtIn?.keyTextColorDark, 0xE8EAED),
             candidateTextColor = tiered(custom?.candidateTextColor, builtIn?.candidateTextColor, 0x1A73E8),
@@ -1425,6 +1512,8 @@ object KeysConfigHelper {
             var kBgDark: Long? = null
             var spKeyBg: Long? = null
             var spKeyBgDark: Long? = null
+            var candBarBg: Long? = null
+            var candBarBgDark: Long? = null
             var kTxt: Long? = null
             var kTxtDark: Long? = null
             var candTxt: Long? = null
@@ -1438,6 +1527,8 @@ object KeysConfigHelper {
                     "key_bg_color_dark" -> kBgDark = hex
                     "special_key_bg_color" -> spKeyBg = hex
                     "special_key_bg_color_dark" -> spKeyBgDark = hex
+                    "candidate_bar_bg_color" -> candBarBg = hex
+                    "candidate_bar_bg_color_dark" -> candBarBgDark = hex
                     "key_text_color" -> kTxt = hex
                     "key_text_color_dark" -> kTxtDark = hex
                     "candidate_text_color" -> candTxt = hex
@@ -1449,6 +1540,8 @@ object KeysConfigHelper {
                 keyBgColorDark = kBgDark,
                 specialKeyBgColor = spKeyBg,
                 specialKeyBgColorDark = spKeyBgDark,
+                candidateBarBgColor = candBarBg,
+                candidateBarBgColorDark = candBarBgDark,
                 keyTextColor = kTxt,
                 keyTextColorDark = kTxtDark,
                 candidateTextColor = candTxt,
@@ -2369,10 +2462,42 @@ object KeysConfigHelper {
             // 合并而非替换：custom 覆盖同名字题，其余保留内置主题，
             // 这样用户只需在 xime.custom.yaml 中添加自定义背景主题而不会丢失内置主题。
             colorSchemes = mergeColorSchemes(default.colorSchemes, custom.colorSchemes),
+            candidateBarIcons = mergeCandidateBarIcons(default.candidateBarIcons, custom.candidateBarIcons),
             style = mergeStyle(default.style, custom.style),
             metadata = mergeMetadata(default.metadata, custom.metadata),
         )
     }
+
+    /** candidate_bar_icons 字段级合并：logo 等标量 custom 覆盖，图标映射按 id 合并。 */
+    private fun mergeCandidateBarIcons(
+        default: CandidateBarIconsConfig?,
+        custom: CandidateBarIconsConfig?,
+    ): CandidateBarIconsConfig? {
+        if (custom == null) return default
+        if (default == null) return custom
+        return CandidateBarIconsConfig(
+            logo = custom.logo ?: default.logo,
+            logoDark = custom.logoDark ?: default.logoDark,
+            logoBackground = custom.logoBackground ?: default.logoBackground,
+            toolbarIconTint = custom.toolbarIconTint ?: default.toolbarIconTint,
+            toolbarIcons = mergeIconMap(default.toolbarIcons, custom.toolbarIcons),
+            toolbarIconsDark = mergeIconMap(default.toolbarIconsDark, custom.toolbarIconsDark),
+        )
+    }
+
+    private fun mergeIconMap(
+        default: Map<String, String>?,
+        custom: Map<String, String>?,
+    ): Map<String, String>? =
+        if (custom == null) default
+        else if (default == null) custom
+        else (default + custom).takeIf { it.isNotEmpty() }
+
+    /** 仅供单元测试验证 candidate_bar_icons 合并逻辑。 */
+    internal fun mergeCandidateBarIconsForTest(
+        default: CandidateBarIconsConfig?,
+        custom: CandidateBarIconsConfig?,
+    ): CandidateBarIconsConfig? = mergeCandidateBarIcons(default, custom)
 
     /** xime_index 逐字段合并：custom 只覆盖显式写出的 base_urls（列表整段替换，`[]` 视为未配置）。 */
     private fun mergeXimeIndex(default: XimeIndexConfig?, custom: XimeIndexConfig?): XimeIndexConfig? {
@@ -2463,6 +2588,7 @@ object KeysConfigHelper {
                 specialKeyBgColor = customEntry.specialKeyBgColor ?: base.specialKeyBgColor,
                 specialKeyBgColorDark = customEntry.specialKeyBgColorDark ?: base.specialKeyBgColorDark,
                 candidateBarBgColor = customEntry.candidateBarBgColor ?: base.candidateBarBgColor,
+                candidateBarBgColorDark = customEntry.candidateBarBgColorDark ?: base.candidateBarBgColorDark,
                 keyTextColor = customEntry.keyTextColor ?: base.keyTextColor,
                 keyTextColorDark = customEntry.keyTextColorDark ?: base.keyTextColorDark,
                 candidateTextColor = customEntry.candidateTextColor ?: base.candidateTextColor,
@@ -2555,6 +2681,10 @@ object KeysConfigHelper {
         return merged.style?.darkMode ?: 2
     }
 
+    /** 候选栏自定义图标配置（xime.yaml 与 xime.custom.yaml 合并）。 */
+    fun loadCandidateBarIconsConfig(context: Context): CandidateBarIconsConfig =
+        loadMergedConfig(context).candidateBarIcons ?: CandidateBarIconsConfig()
+
     // ── 新公开 API ──
 
     /** 获取键盘颜色配置（从 xime.yaml keyboard.colors 加载）。 */
@@ -2644,6 +2774,9 @@ object KeysConfigHelper {
     /** 获取笔画键手势配置（xime.yaml keyboard.stroke.keys，custom 键级覆盖）。
      *  键 id 为键面标签：一/丨/丿/丶/乛、*、分词、，、英。 */
     fun getStrokeKeyGesture(key: String): KeyBinding? = _strokeGestureConfigs[key]
+
+    /** 获取手写键盘按键配置（keyboard.handwriting.keys，用于按键级配色等外观覆盖）。 */
+    fun getHandwritingKeyGesture(key: String): KeyBinding? = _handwritingGestureConfigs[key]
 
     /** 获取某个按键的手势配置。 */
     fun getKeyGesture(key: String): KeyBinding? = keyGestureConfig[key.lowercase()]

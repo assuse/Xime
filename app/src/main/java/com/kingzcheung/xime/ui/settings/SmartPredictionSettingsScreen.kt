@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.model.ModelCategory
@@ -77,6 +79,9 @@ fun SmartPredictionSettingsContent(
     val context = LocalContext.current
     val viewModel: SmartPredictionSettingsViewModel = viewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // 从模型详情/管理页返回时重新检查模型是否已下载、是否可启用
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshModelState() }
 
     // 模型清单来自远程 index，响应式收集以在加载完成后刷新（仅 PREDICTION 类别）
     val allModels by ModelManager.modelsFlow.collectAsStateWithLifecycle()
@@ -252,9 +257,11 @@ fun SmartPredictionSettingsContent(
                             PredictionModelCard(
                                 modelInfo = model,
                                 isSelected = model.id == selectedModelId,
+                                refreshVersion = uiState.modelStateVersion,
                                 onSelect = {
                                     selectedModelId = model.id
                                     SettingsPreferences.setPredictionSelectedModel(context, model.id)
+                                    viewModel.refreshModelState()
                                 },
                                 onOpenInStore = { onNavigateToModelDetail(model.id) }
                             )
@@ -386,11 +393,14 @@ private fun AssociationModeRow(
 private fun PredictionModelCard(
     modelInfo: com.kingzcheung.xime.model.ModelInfo,
     isSelected: Boolean,
+    refreshVersion: Int,
     onSelect: () -> Unit,
     onOpenInStore: () -> Unit
 ) {
     val context = LocalContext.current
-    val isDownloaded = remember { ModelManager.isModelDownloaded(context, modelInfo.id) }
+    val isDownloaded = remember(modelInfo.id, refreshVersion) {
+        ModelManager.isModelDownloaded(context, modelInfo.id)
+    }
 
     Row(
         modifier = Modifier
@@ -420,11 +430,12 @@ private fun PredictionModelCard(
         Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
+            // 长模型名允许换行完整展示，不再被右侧按钮挤成一行省略号
             Text(
                 text = modelInfo.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
@@ -461,7 +472,8 @@ private fun PredictionModelCard(
             OutlinedButton(
                 onClick = onSelect,
                 enabled = !isSelected,
-                shape = RoundedCornerShape(50)
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 if (isSelected) {
                     Icon(
@@ -477,7 +489,8 @@ private fun PredictionModelCard(
             Spacer(modifier = Modifier.width(8.dp))
             OutlinedButton(
                 onClick = onOpenInStore,
-                shape = RoundedCornerShape(50)
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Icon(
                     Icons.Default.CloudDownload,
